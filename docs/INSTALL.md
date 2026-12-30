@@ -4,37 +4,36 @@ This repository can be used as plain scripts or installed as an AI-agent skill.
 
 ## npm / npx from GitHub
 
-Yes, this skill can be installed with npm tooling. It is not required to publish the package to the npm registry; npm can install directly from the GitHub repository.
+You can install directly from GitHub without publishing to the npm registry.
 
-Install into Claude Code with `npx`:
+Supported targets:
+
+- `claude` -> `~/.claude/skills/pdf-to-anki-cards`
+- `codex` -> `~/.codex/skills/pdf-to-anki-cards`
+- `agents` -> `~/.agents/skills/pdf-to-anki-cards`
+- `cursor` -> `~/.cursor/skills/pdf-to-anki-cards`
+- `all` -> installs to `claude`, `codex`, and `agents`
 
 ```bash
 npx github:ess434879-dotcom/pdf-to-anki-cards install --target claude
-```
-
-Install into Codex with `npx`:
-
-```bash
 npx github:ess434879-dotcom/pdf-to-anki-cards install --target codex
-```
-
-Install into both:
-
-```bash
+npx github:ess434879-dotcom/pdf-to-anki-cards install --target agents
+npx github:ess434879-dotcom/pdf-to-anki-cards install --target cursor
 npx github:ess434879-dotcom/pdf-to-anki-cards install --target all
 ```
 
-If the skill already exists, replace it with:
+Add `--force` to replace an existing installation:
 
 ```bash
 npx github:ess434879-dotcom/pdf-to-anki-cards install --target claude --force
 ```
 
-You can also install the CLI globally from GitHub:
+Or install globally:
 
 ```bash
 npm install -g github:ess434879-dotcom/pdf-to-anki-cards
 pdf-to-anki-cards install --target claude
+pdf-to-anki-cards doctor
 ```
 
 Install to a custom skills directory:
@@ -43,54 +42,29 @@ Install to a custom skills directory:
 pdf-to-anki-cards install --dir /path/to/skills --force
 ```
 
-## Claude Code
+## Check Environment (`doctor`)
 
-Install as a personal Claude Code skill:
-
-```bash
-mkdir -p ~/.claude/skills
-cp -R pdf-to-anki-cards ~/.claude/skills/pdf-to-anki-cards
-```
-
-Restart Claude Code if it was already running. Then invoke:
-
-```text
-/pdf-to-anki-cards
-```
-
-or ask naturally:
-
-```text
-Use pdf-to-anki-cards to convert this PDF into an Anki deck.
-```
-
-## Codex
-
-Install as a personal Codex skill:
+Run `doctor` to verify Python (>= 3.9), PyMuPDF, `ffmpeg`, `tesseract`, and OS TTS availability:
 
 ```bash
-mkdir -p ~/.codex/skills
-cp -R pdf-to-anki-cards ~/.codex/skills/pdf-to-anki-cards
+npx github:ess434879-dotcom/pdf-to-anki-cards doctor
 ```
-
-Restart Codex or start a new session so the skill list refreshes.
 
 ## Python Dependencies
 
-Most APKG scripts use only the Python standard library. PDF extraction needs PyMuPDF:
+APKG building, inspecting, and validating use only the Python standard library. PDF extraction requires PyMuPDF:
 
 ```bash
 python3 -m pip install -r requirements.txt
+# On Windows, use `python` instead of `python3` if needed:
+python -m pip install -r requirements.txt
 ```
 
 ## Optional Audio Backends
 
-The skill is designed to avoid hard-coding a single operating system.
-
 - `none`: no audio.
-- `reuse`: copy existing media from a reference `.apkg`.
-- `anki-tts`: use Anki-native TTS syntax.
-- `macos-say`: generate `.aiff` files with macOS `say`.
-- `windows-sapi`: planned backend.
-- `linux-tts`: planned backend.
-- `online-tts`: planned backend that should require explicit API/network approval.
+- `reuse`: copy matching `[sound:...]` media from a reference `.apkg`.
+- `anki-tts`: inject Anki-native `{{tts <lang>:...}}` into built-in card templates.
+- `macos-say`: macOS `say` (auto-converts to `.mp3` when `ffmpeg` is available).
+- `windows-sapi`: Windows PowerShell `System.Speech` (auto-converts to `.mp3` when `ffmpeg` is available).
+- `linux-tts`: `espeak-ng`, `espeak`, or `piper` with an `.onnx` `--voice` model (auto-converts to `.mp3` when `ffmpeg` is available).

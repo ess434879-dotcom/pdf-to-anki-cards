@@ -1,17 +1,53 @@
 #!/usr/bin/env python3
+"""Inspect an Anki .apkg package."""
 import argparse
 import json
-import sqlite3
-import tempfile
+import sys
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import open_apkg_collection, read_media_map  # noqa: E402
 
-def read_json_member(zf, name, default):
+
+def inspect(apkg):
+    result = {"apkg": str(apkg), "ok": True}
     try:
-        return json.loads(zf.read(name).decode("utf-8"))
-    except Exception:
-        return default
+        with zipfile.ZipFile(apkg) as zf:
+            names = set(zf.namelist())
+            result["members"] = sorted(names)[:20]
+            result["member_count"] = len(names)
+            result["meta_hex"] = zf.read("meta").hex() if "meta" in names else None
+            result["media"] = read_media_map(zf)
+            result["media_count"] = len(result["media"])
+
+            with open_apkg_collection(zf) as (con, member):
+                result["collection"] = member
+                cur = con.cursor()
+                result["notes"] = cur.execute("select count(*) from notes").fetchone()[0]
+                result["cards"] = cur.execute("select count(*) from cards").fetchone()[0]
+                note_counts = dict(cur.execute("select mid, count(*) from notes group by mid").fetchall())
+                col = cur.execute("select models, decks from col").fetchone()
+                models = json.loads(col[0])
+                decks = json.loads(col[1])
+                result["models"] = [
+                    {
+                        "id": mid,
+                        "name": model.get("name"),
+                        "type": "cloze" if model.get("type") == 1 else "basic",
+                        "sortf": model.get("sortf", 0),
+                        "note_count": note_counts.get(int(mid), 0),
+                        "fields": [f.get("name") for f in model.get("flds", [])],
+                        "templates": [t.get("name") for t in model.get("tmpls", [])],
+                    }
+                    for mid, model in models.items()
+                ]
+                result["deck_count"] = len(decks)
+                result["decks"] = [deck.get("name") for deck in decks.values()][:50]
+    except Exception as exc:
+        result["ok"] = False
+        result["error"] = str(exc)
+    return result
 
 
 def main():
@@ -20,50 +56,14 @@ def main():
     parser.add_argument("--out")
     args = parser.parse_args()
 
-    apkg = Path(args.apkg)
-    result = {"apkg": str(apkg), "ok": True}
-
-    with zipfile.ZipFile(apkg) as zf:
-        names = set(zf.namelist())
-        result["members"] = sorted(names)[:20]
-        result["member_count"] = len(names)
-        result["meta_hex"] = zf.read("meta").hex() if "meta" in names else None
-        result["media"] = read_json_member(zf, "media", {})
-        result["media_count"] = len(result["media"])
-
-        collection_name = "collection.anki21" if "collection.anki21" in names else "collection.anki2"
-        result["collection"] = collection_name if collection_name in names else None
-        if result["collection"] is None:
-            result["ok"] = False
-            result["error"] = "No collection.anki21 or collection.anki2 found."
-        else:
-            with tempfile.TemporaryDirectory() as td:
-                zf.extract(collection_name, td)
-                db = Path(td) / collection_name
-                con = sqlite3.connect(db)
-                cur = con.cursor()
-                result["notes"] = cur.execute("select count(*) from notes").fetchone()[0]
-                result["cards"] = cur.execute("select count(*) from cards").fetchone()[0]
-                col = cur.execute("select models, decks from col").fetchone()
-                models = json.loads(col[0])
-                decks = json.loads(col[1])
-                result["models"] = [
-                    {
-                        "id": mid,
-                        "name": model.get("name"),
-                        "fields": [f.get("name") for f in model.get("flds", [])],
-                        "templates": [t.get("name") for t in model.get("tmpls", [])],
-                    }
-                    for mid, model in models.items()
-                ]
-                result["deck_count"] = len(decks)
-                result["decks"] = [deck.get("name") for deck in decks.values()][:50]
-
+    result = inspect(Path(args.apkg))
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
     else:
         print(text)
+    if not result["ok"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

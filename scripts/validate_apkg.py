@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
+"""Validate an Anki .apkg package."""
 import argparse
 import json
-import re
-import sqlite3
-import tempfile
+import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import (  # noqa: E402
+    FIELD_SEP,
+    media_refs,
+    open_apkg_collection,
+    read_media_map,
+    strip_html,
+)
 
-SOUND_RE = re.compile(r"\[sound:([^\]]+)\]")
-IMG_RE = re.compile(r"<img[^>]+src=[\"']([^\"']+)[\"']", re.I)
 
-
-def main():
-    parser = argparse.ArgumentParser(description="Validate an Anki .apkg package.")
-    parser.add_argument("apkg")
-    parser.add_argument("--json", action="store_true")
-    args = parser.parse_args()
-
-    apkg = Path(args.apkg)
+def validate(apkg):
     report = {"apkg": str(apkg), "ok": True, "errors": [], "warnings": []}
 
     try:
@@ -34,7 +33,7 @@ def main():
             elif report["meta_hex"] in ("7b7d", ""):
                 report["warnings"].append("meta looks like JSON/empty; modern Anki may expect protobuf")
 
-            media = json.loads(zf.read("media").decode("utf-8")) if "media" in names else {}
+            media = read_media_map(zf)
             report["media_count"] = len(media)
             missing_media_files = [key for key in media if key not in names]
             report["missing_media_files"] = missing_media_files
@@ -42,41 +41,110 @@ def main():
                 report["ok"] = False
                 report["errors"].append(f"{len(missing_media_files)} media keys missing from zip")
 
-            collection = "collection.anki21" if "collection.anki21" in names else "collection.anki2"
-            if collection not in names:
-                report["ok"] = False
-                report["errors"].append("missing collection.anki21/collection.anki2")
-            else:
-                with tempfile.TemporaryDirectory() as td:
-                    zf.extract(collection, td)
-                    con = sqlite3.connect(Path(td) / collection)
-                    cur = con.cursor()
-                    report["notes"] = cur.execute("select count(*) from notes").fetchone()[0]
-                    report["cards"] = cur.execute("select count(*) from cards").fetchone()[0]
-                    decks = json.loads(cur.execute("select decks from col").fetchone()[0])
-                    report["deck_count"] = len(decks)
-                    media_values = set(media.values())
-                    missing_refs = []
-                    referenced = set()
-                    for (flds,) in cur.execute("select flds from notes"):
-                        for ref in SOUND_RE.findall(flds) + IMG_RE.findall(flds):
-                            referenced.add(ref)
-                            if ref not in media_values:
-                                missing_refs.append(ref)
-                    report["referenced_media_count"] = len(referenced)
-                    report["missing_media_refs"] = sorted(set(missing_refs))
-                    if missing_refs:
-                        report["ok"] = False
-                        report["errors"].append(f"{len(set(missing_refs))} field media refs missing from media map")
+            with open_apkg_collection(zf) as (con, _member):
+                cur = con.cursor()
+                models = json.loads(cur.execute("select models from col").fetchone()[0])
+                decks = json.loads(cur.execute("select decks from col").fetchone()[0])
+                report["deck_count"] = len(decks)
+
+                notes = cur.execute("select id, guid, mid, flds from notes").fetchall()
+                cards = cur.execute("select id, nid, did, ord from cards").fetchall()
+                report["notes"] = len(notes)
+                report["cards"] = len(cards)
+
+                note_ids = set()
+                card_counts_by_nid = Counter()
+                guid_counts = Counter()
+                media_values = set(media.values())
+                missing_refs = []
+                referenced = set()
+                field_mismatches = 0
+                missing_models = set()
+                empty_first_fields = 0
+
+                for nid, guid, mid, flds in notes:
+                    note_ids.add(nid)
+                    guid_counts[guid] += 1
+                    model = models.get(str(mid))
+                    parts = flds.split(FIELD_SEP)
+                    if model is None:
+                        missing_models.add(mid)
+                    elif len(parts) != len(model.get("flds", [])):
+                        field_mismatches += 1
+                    first = parts[0] if parts else ""
+                    if not strip_html(first) and not media_refs(first):
+                        empty_first_fields += 1
+                    for ref in media_refs(flds):
+                        referenced.add(ref)
+                        if ref not in media_values:
+                            missing_refs.append(ref)
+
+                if missing_models:
+                    report["ok"] = False
+                    report["errors"].append(f"{len(missing_models)} note model id(s) missing from col.models: {sorted(missing_models)}")
+                if field_mismatches:
+                    report["ok"] = False
+                    report["errors"].append(f"{field_mismatches} note(s) have field count mismatch against their model")
+
+                orphan_cards = 0
+                missing_decks = set()
+                bad_ords = 0
+                note_mid = {nid: mid for nid, _, mid, _ in notes}
+                for _, nid, did, ord_ in cards:
+                    card_counts_by_nid[nid] += 1
+                    if nid not in note_ids:
+                        orphan_cards += 1
+                        continue
+                    if str(did) not in decks:
+                        missing_decks.add(did)
+                    model = models.get(str(note_mid.get(nid)))
+                    if model is not None and model.get("type", 0) == 0:
+                        if ord_ < 0 or ord_ >= len(model.get("tmpls", [])):
+                            bad_ords += 1
+
+                if orphan_cards:
+                    report["ok"] = False
+                    report["errors"].append(f"{orphan_cards} card(s) reference missing note ids")
+                if missing_decks:
+                    report["ok"] = False
+                    report["errors"].append(f"{len(missing_decks)} card deck id(s) missing from col.decks: {sorted(missing_decks)}")
+                if bad_ords:
+                    report["ok"] = False
+                    report["errors"].append(f"{bad_ords} non-cloze card(s) have ord out of range for model templates")
+
+                report["referenced_media_count"] = len(referenced)
+                report["missing_media_refs"] = sorted(set(missing_refs))
+                if missing_refs:
+                    report["ok"] = False
+                    report["errors"].append(f"{len(set(missing_refs))} field media refs missing from media map")
+
+                if empty_first_fields:
+                    report["warnings"].append(f"{empty_first_fields} note(s) have an empty first field")
+                dup_guids = [g for g, count in guid_counts.items() if count > 1]
+                if dup_guids:
+                    report["warnings"].append(f"{len(dup_guids)} duplicate note guid(s)")
+                zero_card_notes = sum(1 for nid in note_ids if card_counts_by_nid[nid] == 0)
+                if zero_card_notes:
+                    report["warnings"].append(f"{zero_card_notes} note(s) have 0 cards")
     except Exception as exc:
         report["ok"] = False
         report["errors"].append(str(exc))
 
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Validate an Anki .apkg package.")
+    parser.add_argument("apkg")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    report = validate(Path(args.apkg))
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         status = "OK" if report["ok"] else "FAILED"
-        print(f"{status}: {apkg}")
+        print(f"{status}: {report['apkg']}")
         for key in ("notes", "cards", "deck_count", "media_count", "referenced_media_count", "meta_hex"):
             if key in report:
                 print(f"{key}: {report[key]}")

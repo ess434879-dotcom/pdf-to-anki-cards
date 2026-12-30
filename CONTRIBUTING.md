@@ -2,30 +2,31 @@
 
 Contributions are welcome, especially in these areas:
 
-- better PDF table extraction
-- OCR support
-- Windows/Linux TTS backends
+- better PDF table and layout extraction
+- richer OCR fallback options
 - image occlusion workflows
 - richer card mode classifiers
-- more APKG compatibility tests
+- more APKG compatibility tests (including Anki 2.1.50+ `collection.anki21b` support)
 
 ## Development Checks
 
-Run syntax checks:
+Run syntax checks and the unit test suite (cross-platform):
 
 ```bash
-python3 -m py_compile scripts/*.py
+npm test
 ```
 
-Build and validate the sample deck:
+or directly with Python:
 
 ```bash
-python3 scripts/build_apkg.py \
-  --cards examples/cards.sample.json \
-  --out example.apkg \
-  --deck-name "Example Deck"
+python3 -m unittest discover -s tests -v
+# On Windows, use `python` instead of `python3` if needed.
+```
 
-python3 scripts/validate_apkg.py example.apkg
+Check environment tooling:
+
+```bash
+node bin/pdf-to-anki-cards.js doctor
 ```
 
 Do not commit generated `.apkg`, `.anki2`, `.anki21`, extracted PDF JSON, or audio output.

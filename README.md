@@ -4,44 +4,41 @@
 
 Convert PDFs, vocabulary lists, lecture notes, textbook pages, formulas, and image-heavy study materials into validated Anki `.apkg` packages.
 
-This repository packages a reusable AI-agent skill plus deterministic helper scripts. It grew out of a real PDF-to-Anki workflow where preserving Anki package details mattered: note models, templates, media mappings, and the protobuf `meta` file all need to be handled carefully for smooth import.
-
-## Repository Description
-
-**PDF to Anki Cards** is a Claude Code/Codex skill and Python toolkit for turning PDF study materials into import-ready Anki decks. It combines agent-guided card generation with deterministic `.apkg` building and validation scripts, so generated cards can preserve templates, media, audio, and Anki package metadata reliably.
-
-This project is a full-on vibe coding project: the initial workflow, implementation, documentation, and repository packaging were produced through human-directed AI coding sessions.
+This repository packages a reusable AI-agent skill plus deterministic helper scripts. It combines agent-guided card generation with reliable `.apkg` building, inspection, and validation scripts.
 
 ## What It Does
 
-- Extracts text and vocabulary tables from PDFs.
-- Builds Anki `.apkg` files from structured card JSON.
-- Reuses an existing `.apkg` as a style/template source.
-- Preserves Anki media mappings for audio and images.
-- Validates package integrity before import.
-- Supports multiple card modes: vocabulary, QA, cloze-style, terms, formulas, and image-backed cards.
-- Includes a Claude Code / Codex compatible `SKILL.md`.
+- Extracts text, TOC, headings, tables, embedded images, scanned-page PNGs/OCR, and vocabulary lists from PDFs (with page ranges, Markdown output, and chunking for large books).
+- Builds Anki `.apkg` files from structured card JSON with deterministic model IDs, content-based GUIDs, consistent HTML escaping (`html: true` opt-in), and content-hashed media deduplication.
+- Supports both Basic and native Anki Cloze note types (`{{c1::...}}`, `{{c2::...}}`) in the same deck.
+- Reuses existing `.apkg` note models, multi-template conditional cards, CSS, `_`-prefixed/CSS-referenced media, and `meta` bytes (rejecting Anki 2.1.50+ `collection.anki21b` with a clear hint).
+- Provides cross-platform audio helpers: `none`, `reuse`, `anki-tts` (template-injected), `macos-say`, `windows-sapi`, and `linux-tts` (auto-converting to MP3 when `ffmpeg` is available).
+- Validates zip CRC, `meta`, media mappings/refs, model/field counts, deck refs, and card ordinals before import.
+- Includes a `SKILL.md` compatible with Claude Code, Codex, `~/.agents/skills`, and Cursor, plus a `doctor` environment check.
 
 ## Repository Layout
 
 ```text
 .
-├── SKILL.md                         # Agent skill instructions
+├── SKILL.md                         # Agent skill instructions & card schema
 ├── package.json                     # npm/npx install metadata
 ├── bin/
-│   └── pdf-to-anki-cards.js         # npm installer CLI
+│   └── pdf-to-anki-cards.js         # Installer CLI + `doctor` command
 ├── scripts/
+│   ├── _common.py                   # Shared stdlib helpers
 │   ├── inspect_apkg.py              # Inspect reference Anki packages
-│   ├── extract_pdf_content.py       # Extract text and vocab tables from PDFs
-│   ├── build_apkg.py                # Build .apkg from structured card JSON
-│   ├── generate_audio.py            # Optional audio metadata/generation helper
-│   └── validate_apkg.py             # Validate final .apkg files
+│   ├── extract_pdf_content.py       # Extract text, structure, tables, images, OCR, vocab
+│   ├── build_apkg.py                # Build .apkg (Basic + native Cloze + reference reuse)
+│   ├── generate_audio.py            # Audio reuse / OS TTS / Anki-native TTS helper
+│   └── validate_apkg.py             # Validate final .apkg integrity
+├── tests/
+│   └── test_suite.py                # Standard-library unittest suite
 ├── references/
 │   ├── anki-apkg-format.md          # APKG implementation notes
-│   ├── card-design-rules.md         # Good flashcard design rules
+│   ├── card-design-rules.md         # Flashcard design rules
 │   └── content-modes.md             # Supported content modes
 ├── docs/
-│   ├── INSTALL.md                   # Install as Claude Code/Codex skill
+│   ├── INSTALL.md                   # Installation guide
 │   ├── INSTALL.zh-CN.md             # Chinese installation guide
 │   └── USAGE.md                     # Command examples
 └── examples/
@@ -54,18 +51,12 @@ Install as an agent skill with npm/npx:
 
 ```bash
 npx github:ess434879-dotcom/pdf-to-anki-cards install --target claude
+npx github:ess434879-dotcom/pdf-to-anki-cards doctor
 ```
 
-or install globally from GitHub:
+See [docs/INSTALL.md](docs/INSTALL.md) for `claude`, `codex`, `agents`, `cursor`, `all`, and manual installation options.
 
-```bash
-npm install -g github:ess434879-dotcom/pdf-to-anki-cards
-pdf-to-anki-cards install --target claude
-```
-
-See [docs/INSTALL.md](docs/INSTALL.md) for Claude Code, Codex, Git, and npm installation options.
-
-Create a tiny example deck:
+Create and validate an example deck (on Windows, use `python` instead of `python3` if needed):
 
 ```bash
 python3 scripts/build_apkg.py \
@@ -76,96 +67,44 @@ python3 scripts/build_apkg.py \
 python3 scripts/validate_apkg.py example.apkg
 ```
 
-Inspect an existing Anki package:
+Extract a PDF (install PyMuPDF first with `python3 -m pip install -r requirements.txt`):
 
 ```bash
-python3 scripts/inspect_apkg.py path/to/reference.apkg --out inspect.json
+python3 scripts/extract_pdf_content.py source.pdf \
+  --pages 1-10 --format markdown --export-images assets --out extracted.md
 ```
 
-Extract a PDF:
+Run tests (cross-platform):
 
 ```bash
-python3 scripts/extract_pdf_content.py path/to/source.pdf --out extracted.json
-```
-
-`extract_pdf_content.py` requires PyMuPDF:
-
-```bash
-python3 -m pip install -r requirements.txt
+npm test
+# or
+python3 -m unittest discover -s tests -v
 ```
 
 ## Card JSON Format
 
-The builder accepts either a list of cards or an object with a `cards` list.
+The builder accepts either a list of cards or `{"cards": [...], "anki_tts": {"lang": "en_US"}}`.
 
 ```json
 [
   {
     "type": "qa",
     "front": "What is active recall?",
-    "back": "A study method where you retrieve the answer from memory before checking it.",
+    "back": "A study method where you retrieve an answer from memory before checking it.",
     "source_page": 1,
     "tags": ["study", "memory"]
+  },
+  {
+    "type": "cloze",
+    "text": "{{c1::Mitochondria}} produce {{c2::ATP}}.",
+    "source_page": 2,
+    "tags": ["biology"]
   }
 ]
 ```
 
-For vocabulary cards:
-
-```json
-{
-  "type": "vocab",
-  "word": "aggressive",
-  "definition": "adj. 好斗的，有侵略性的；进取的",
-  "phonetic": "/əˈɡresɪv/",
-  "audio": "[sound:aggressive.mp3]",
-  "source_page": 1,
-  "tags": ["cet6", "vocab"]
-}
-```
-
-## Reference Decks
-
-When a reference `.apkg` is provided, `build_apkg.py` reuses its note model, templates, CSS, and `meta` bytes:
-
-```bash
-python3 scripts/build_apkg.py \
-  --cards cards.json \
-  --reference reference.apkg \
-  --out generated.apkg \
-  --deck-name "Generated Deck"
-```
-
-This is useful when you want a new deck to look and behave like an existing deck.
-
-## Why Validation Matters
-
-Anki packages are zip files, but they are not just arbitrary zip files. Common mistakes cause import errors or missing media:
-
-- malformed `meta` file
-- `[sound:...]` references missing from `media`
-- `media` keys missing from the zip
-- mismatched note/card counts
-
-Always run:
-
-```bash
-python3 scripts/validate_apkg.py generated.apkg
-```
-
-## Agent Skill Usage
-
-Install this repository as a Claude Code or Codex skill, then ask:
-
-```text
-Use pdf-to-anki-cards to convert this PDF into an Anki deck.
-```
-
-See [docs/INSTALL.md](docs/INSTALL.md).
-
-## Status
-
-This is an early practical toolkit. The APKG build/validate path is deterministic and tested on small decks and a real vocabulary PDF workflow. PDF-to-card reasoning still depends on the calling agent for high-quality QA/cloze generation.
+See [docs/USAGE.md](docs/USAGE.md) for the full field table, audio backends, and reference deck options.
 
 ## License
 
