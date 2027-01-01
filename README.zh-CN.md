@@ -4,6 +4,15 @@
 
 将 PDF、词汇表、课堂讲义、教材页面、公式资料和图文学习材料转换成经过校验的 Anki `.apkg` 牌组包。
 
+## 演示视频
+
+- **中文版（产品介绍版，22s）：** [assets/demo-zh.mp4](assets/demo-zh.mp4)
+- **English (`yc-parody` Demo Day cut, 21s):** [assets/demo-en.mp4](assets/demo-en.mp4)
+
+| 中文演示 (`demo-zh.mp4`) | English Demo (`demo-en.mp4`) |
+| :---: | :---: |
+| [![中文演示](assets/demo-zh-poster.jpg)](assets/demo-zh.mp4) | [![English Demo](assets/demo-en-poster.jpg)](assets/demo-en.mp4) |
+
 本仓库包含一个可复用的 AI Agent Skill 和一组确定性脚本，将 Agent 辅助制卡与可靠的 `.apkg` 构建、检查和校验流程结合在一起。
 
 ## 功能特性
@@ -41,8 +50,13 @@
 │   ├── INSTALL.md                   # 英文安装教程
 │   ├── INSTALL.zh-CN.md             # 中文安装教程
 │   └── USAGE.md                     # 命令示例
-└── examples/
-    └── cards.sample.json            # 最小卡片 JSON 示例
+├── examples/
+│   └── cards.sample.json            # 最小卡片 JSON 示例
+└── assets/
+    ├── demo-zh.mp4                  # 中文演示视频
+    ├── demo-zh-poster.jpg           # 中文视频封面
+    ├── demo-en.mp4                  # 英文演示视频（yc-parody 版）
+    └── demo-en-poster.jpg           # 英文视频封面
 ```
 
 ## 快速开始

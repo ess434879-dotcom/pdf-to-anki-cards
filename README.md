@@ -4,6 +4,15 @@
 
 Convert PDFs, vocabulary lists, lecture notes, textbook pages, formulas, and image-heavy study materials into validated Anki `.apkg` packages.
 
+## Demo Videos
+
+- **English (`yc-parody` Demo Day cut, 21s):** [assets/demo-en.mp4](assets/demo-en.mp4)
+- **中文版（产品介绍版，22s）：** [assets/demo-zh.mp4](assets/demo-zh.mp4)
+
+| English Demo (`demo-en.mp4`) | 中文演示 (`demo-zh.mp4`) |
+| :---: | :---: |
+| [![English Demo](assets/demo-en-poster.jpg)](assets/demo-en.mp4) | [![中文演示](assets/demo-zh-poster.jpg)](assets/demo-zh.mp4) |
+
 This repository packages a reusable AI-agent skill plus deterministic helper scripts. It combines agent-guided card generation with reliable `.apkg` building, inspection, and validation scripts.
 
 ## What It Does
@@ -41,8 +50,13 @@ This repository packages a reusable AI-agent skill plus deterministic helper scr
 │   ├── INSTALL.md                   # Installation guide
 │   ├── INSTALL.zh-CN.md             # Chinese installation guide
 │   └── USAGE.md                     # Command examples
-└── examples/
-    └── cards.sample.json            # Minimal card JSON example
+├── examples/
+│   └── cards.sample.json            # Minimal card JSON example
+└── assets/
+    ├── demo-en.mp4                  # English demo video (yc-parody cut)
+    ├── demo-en-poster.jpg           # English video poster
+    ├── demo-zh.mp4                  # Chinese demo video
+    └── demo-zh-poster.jpg           # Chinese video poster
 ```
 
 ## Quick Start
