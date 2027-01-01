@@ -22,6 +22,7 @@ from _common import (  # noqa: E402
     media_refs,
     read_cards_raw,
     read_media_map,
+    safe_media_name,
     stable_id,
     strip_html,
 )
@@ -36,7 +37,14 @@ CLOZE_RE = re.compile(r"\{\{c(\d+)::", re.I)
 TEMPLATE_FIELD_RE = re.compile(r"\{\{([^#^/}][^}]*)\}\}")
 COND_BLOCK_RE = re.compile(r"\{\{([#^])([^}]+)\}\}((?:(?!\{\{[#^/]).)*?)\{\{/\2\}\}", re.S)
 MEDIA_ONLY_RE = re.compile(r"\s*(?:(?:\[sound:[^\]]+\]|<img\b[^>]*>)\s*)+")
-BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|\[\]\x00-\x1f]')
+VOCAB_EXTRA_FIELDS = (
+    ("Phonetic", ("phonetic", "pronunciation"), "Phonetic"),
+    ("WordForm", ("word_form", "forms"), "Forms"),
+    ("ExampleSentence", ("example_sentence", "example"), "Example"),
+    ("Translation", ("translation",), "Translation"),
+    ("Level", ("level",), "Level"),
+)
+LEGACY_STUB_TEXT = "Please update to the latest Anki version, then import the .colpkg/.apkg file again."
 
 CSS = """
 .card { font-family: Arial, sans-serif; font-size: 20px; text-align: left; color: #111; background: #fff; padding: 24px; line-height: 1.45; }
@@ -81,16 +89,22 @@ def card_back(card):
 
 
 def card_source(card, as_html):
-    if card.get("source") not in (None, ""):
-        return clean(card["source"]) if as_html else html_text(card["source"])
     parts = []
+    if card.get("source") not in (None, ""):
+        parts.append(clean(card["source"]) if as_html else html_text(card["source"]))
+    structured = []
     if card.get("source_page") not in (None, ""):
-        parts.append(f"page {card['source_page']}")
+        structured.append(f"page {card['source_page']}")
     if card.get("source_section"):
-        parts.append(str(card["source_section"]))
+        structured.append(str(card["source_section"]))
     if card.get("source_text"):
-        parts.append(str(card["source_text"]))
-    return "<br>".join(html_text(part) for part in parts)
+        structured.append(str(card["source_text"]))
+    raw_source = clean(card.get("source"))
+    for part in structured:
+        if raw_source and part in raw_source:
+            continue
+        parts.append(html_text(part))
+    return "<br>".join(p for p in parts if p)
 
 
 def card_tags(card, extra_tags=()):
@@ -159,9 +173,11 @@ def make_model(name, fields, model_type, tmpls):
 
 
 def basic_model(tts_lang=None):
-    tts_tag = f"{{{{tts {tts_lang}:Front}}}}" if tts_lang else "{{Audio}}"
+    lang = tts_lang.strip() if tts_lang else ""
+    name = f"{BASIC_MODEL_NAME} (TTS {lang})" if lang else BASIC_MODEL_NAME
+    tts_tag = f"{{{{tts {lang}:Front}}}}" if lang else "{{Audio}}"
     return make_model(
-        BASIC_MODEL_NAME,
+        name,
         BASIC_FIELDS,
         0,
         [
@@ -179,9 +195,11 @@ def basic_model(tts_lang=None):
 
 
 def cloze_model(tts_lang=None):
-    tts_tag = f"{{{{tts {tts_lang}:cloze:Text}}}}" if tts_lang else "{{Audio}}"
+    lang = tts_lang.strip() if tts_lang else ""
+    name = f"{CLOZE_MODEL_NAME} (TTS {lang})" if lang else CLOZE_MODEL_NAME
+    tts_tag = f"{{{{tts {lang}:cloze:Text}}}}" if lang else "{{Audio}}"
     model = make_model(
-        CLOZE_MODEL_NAME,
+        name,
         CLOZE_FIELDS,
         1,
         [
@@ -451,6 +469,26 @@ def field_values_for_model(card, field_names, model_type=0):
         if not value and model_type == 1 and i == 0:
             value = computed["text"]
         values.append(value)
+
+    # Preserve vocab metadata (phonetic, example, word forms, translation, level) when
+    # the target model lacks dedicated fields for them.
+    lower_fields = {f.lower() for f in field_names}
+    vocab_parts = []
+    for model_field, aliases_list, label in VOCAB_EXTRA_FIELDS:
+        if model_field.lower() in lower_fields:
+            continue
+        raw_val = first_of(card, *aliases_list)
+        if not raw_val:
+            continue
+        rendered = clean(raw_val) if as_html else html_text(raw_val)
+        vocab_parts.append(f"{label}: {rendered}")
+    if vocab_parts:
+        joined = "<br>".join(vocab_parts)
+        for target_name in ("Extra", "NoteField", "Back"):
+            if target_name in field_names:
+                idx = field_names.index(target_name)
+                values[idx] = f"{values[idx]}<br>{joined}" if values[idx] else joined
+                break
     return values
 
 
@@ -503,11 +541,6 @@ def card_ords(model, fields, field_names):
 # ---------------------------------------------------------------- media
 
 
-def safe_media_name(name):
-    name = BAD_NAME_CHARS.sub("_", Path(str(name).replace("\\", "/")).name).strip(" .")
-    return name or "media"
-
-
 class MediaStore:
     def __init__(self, media_dir):
         self.media_dir = media_dir
@@ -546,10 +579,12 @@ class MediaStore:
 def rename_refs(fields, old, new):
     if old == new:
         return fields
+    old_variants = {old, html.escape(old, quote=True)}
     out = []
     for value in fields:
-        value = value.replace(f"[sound:{old}]", f"[sound:{new}]")
-        value = value.replace(f'src="{old}"', f'src="{new}"').replace(f"src='{old}'", f"src='{new}'")
+        for variant in old_variants:
+            value = value.replace(f"[sound:{variant}]", f"[sound:{new}]")
+            value = value.replace(f'src="{variant}"', f'src="{new}"').replace(f"src='{variant}'", f"src='{new}'")
         out.append(value)
     return out
 
@@ -587,9 +622,57 @@ def seed_reference_media(reference, store, needed_names, models=None):
 # ---------------------------------------------------------------- packaging
 
 
+def create_legacy_stub_db(path):
+    """Create a tiny v11 SQLite stub for collection.anki2 (mirrors Anki's legacy=True export)."""
+    if path.exists():
+        path.unlink()
+    con = sqlite3.connect(path)
+    try:
+        con.executescript(SCHEMA)
+        stub_model = make_model(
+            "PDF to Anki Cards Stub",
+            ["Front", "Back"],
+            0,
+            [template("Card 1", 0, "{{Front}}", "{{FrontSide}}<hr id=\"answer\">{{Back}}")],
+        )
+        decks = {"1": deck_entry(1, "Default")}
+        dconf = {
+            "1": {
+                "id": 1,
+                "name": "Default",
+                "mod": now_s(),
+                "usn": -1,
+                "maxTaken": 60,
+                "autoplay": True,
+                "timer": 0,
+                "replayq": True,
+                "dyn": False,
+                "new": {"bury": False, "delays": [1.0, 10.0], "initialFactor": 2500, "ints": [1, 4, 0], "order": 1, "perDay": 20},
+                "rev": {"bury": False, "ease4": 1.3, "ivlFct": 1.0, "maxIvl": 36500, "perDay": 200, "hardFactor": 1.2},
+                "lapse": {"delays": [10.0], "leechAction": 1, "leechFails": 8, "minInt": 1, "mult": 0.0},
+            }
+        }
+        conf = {"nextPos": 2, "schedVer": 2, "curModel": str(stub_model["id"])}
+        con.execute(
+            "insert into col values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (1, now_s() // 86400 * 86400, now_s(), now_s() * 1000, 11, 0, -1, 0, json.dumps(conf), json.dumps({str(stub_model["id"]): stub_model}), json.dumps(decks), json.dumps(dconf), "{}"),
+        )
+        con.execute(
+            "insert into notes values (?,?,?,?,?,?,?,?,?,?,?)",
+            (1, guid_for("pdf-to-anki-legacy-stub"), stub_model["id"], now_s(), -1, "", f"{LEGACY_STUB_TEXT}{FIELD_SEP}", LEGACY_STUB_TEXT, checksum(LEGACY_STUB_TEXT), 0, ""),
+        )
+        con.execute(
+            "insert into cards values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (1, 1, 1, 0, now_s(), -1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, "{}"),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
 def package_apkg(out, build_dir, db_path, meta, store):
     legacy = build_dir / "collection.anki2"
-    shutil.copy2(db_path, legacy)
+    create_legacy_stub_db(legacy)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = out.with_name(out.name + ".tmp")
     with zipfile.ZipFile(tmp_out, "w") as zf:
@@ -671,6 +754,10 @@ def fill_collection(con, cards, args, media_dir, out, db_path, meta, preferred, 
             hint = "no {{c1::...}} deletion found" if model.get("type") == 1 else "no template would produce a card"
             errors.append(f"card {idx}: {hint}")
             continue
+        if model.get("type", 0) == 0 and len(fields) >= 2:
+            back_idx = field_names.index("Back") if "Back" in field_names else 1
+            if not field_non_empty(fields[back_idx]):
+                warnings.append(f"card {idx}: back field '{field_names[back_idx]}' is empty")
         notes.append((idx, card, model, field_names, fields, ords))
 
     needed = set()
@@ -724,7 +811,6 @@ def fill_collection(con, cards, args, media_dir, out, db_path, meta, preferred, 
     conf["nextPos"] = len(notes) + 1
     con.execute("update col set conf=? where id=1", (json.dumps(conf),))
     con.commit()
-    con.close()
 
     package_apkg(out, build_dir, db_path, meta, store)
     return {"out": str(out), "notes": len(notes), "cards": card_count, "decks": len(set(deck_ids)), "media": len(store.map)}

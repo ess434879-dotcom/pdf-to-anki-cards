@@ -10,8 +10,10 @@ from pathlib import Path
 
 FIELD_SEP = "\x1f"
 SOUND_RE = re.compile(r"\[sound:([^\]]+)\]")
+IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.I)
 IMG_RE = re.compile(r"<img[^>]+src=[\"']([^\"']+)[\"']", re.I)
 TAG_RE = re.compile(r"<[^>]+>")
+BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|\[\]\x00-\x1f]')
 GUID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-"
 
 NEW_FORMAT_HINT = (
@@ -40,9 +42,18 @@ def media_refs(text):
     return SOUND_RE.findall(text) + IMG_RE.findall(text)
 
 
+def safe_media_name(name):
+    name = BAD_NAME_CHARS.sub("_", Path(str(name).replace("\\", "/")).name).strip(" .")
+    return name or "media"
+
+
 def strip_html(text):
     """Approximation of Anki's strip_html_preserving_media_filenames used for sfld/csum."""
-    text = IMG_RE.sub(lambda m: " " + m.group(1) + " ", text)
+    def replace_img(match):
+        src_match = IMG_RE.search(match.group(0))
+        return f" {src_match.group(1)} " if src_match else ""
+
+    text = IMG_TAG_RE.sub(replace_img, text)
     text = TAG_RE.sub("", text)
     for a, b in (("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&#x27;", "'"), ("&amp;", "&")):
         text = text.replace(a, b)

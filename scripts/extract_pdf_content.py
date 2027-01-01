@@ -8,7 +8,15 @@ from pathlib import Path
 
 WORD_HEADERS = {"word", "term", "vocabulary", "vocab", "phrase", "expression", "单词", "词汇", "术语"}
 DEF_HEADERS = {"meaning", "definition", "gloss", "translation", "answer", "释义", "定义", "中文", "翻译"}
-SEP_LINE_RE = re.compile(r"^([^\t:—–-]{1,80}?)\s*(?:\t|[—–]|(?<!\s):|:\s+)\s*(.+)$")
+SEP_LINE_RE = re.compile(r"^([^\t:—–]{1,80}?)\s*(?:\t|[—–]|:\s+)\s*(.+)$")
+URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+NON_VOCAB_PREFIX_RE = re.compile(r"^(?:\d+[.)]\s+|\d{1,2}:\d{2}\b)")
+NON_VOCAB_LABELS = {
+    "note", "notes", "example", "examples", "warning", "tip", "important",
+    "caution", "figure", "fig", "table", "source", "see", "summary",
+    "chapter", "section", "page", "hint", "answer", "question", "todo",
+    "http", "https", "ftp", "mailto", "file",
+}
 
 
 def parse_pages_spec(spec, page_count):
@@ -110,12 +118,21 @@ def extract_vocab_from_delimited_lines(lines):
         line = line.strip()
         if not line or len(line) > 300:
             continue
+        if URL_SCHEME_RE.match(line) or NON_VOCAB_PREFIX_RE.match(line):
+            continue
         match = SEP_LINE_RE.match(line)
         if not match:
             continue
         word, defn = match.group(1).strip(), match.group(2).strip()
-        if word and defn and not re.fullmatch(r"\d+", word):
-            items.append({"word": word, "definition": defn})
+        if (
+            not word
+            or not defn
+            or re.fullmatch(r"\d+", word)
+            or word.lower() in NON_VOCAB_LABELS
+            or defn.startswith("//")
+        ):
+            continue
+        items.append({"word": word, "definition": defn})
     return items
 
 

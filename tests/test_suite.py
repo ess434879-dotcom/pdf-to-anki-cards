@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from _common import FIELD_SEP, checksum, open_apkg_collection, read_media_map  # noqa: E402
+from _common import FIELD_SEP, checksum, open_apkg_collection, read_media_map, strip_html  # noqa: E402
 
 HAS_FITZ = importlib.util.find_spec("fitz") is not None
 HAS_NODE = shutil.which("node") is not None
@@ -336,14 +336,23 @@ class PdfToAnkiTests(unittest.TestCase):
             run_py("generate_audio.py", "--cards", src, "--backend", "none", "--out", t / "none.json")
             self.assertEqual(json.loads((t / "none.json").read_text(encoding="utf-8")), cards)
 
-            # anki-tts -> build_apkg puts {{tts ...}} in qfmt, not note field
+            # anki-tts -> build_apkg uses a distinct TTS model with {{tts ...}} in qfmt
             run_py("generate_audio.py", "--cards", src, "--backend", "anki-tts", "--tts-lang", "en_US", "--out", t / "tts.json")
             tts_apkg = t / "tts.apkg"
             run_py("build_apkg.py", "--cards", t / "tts.json", "--out", tts_apkg)
             data = read_apkg(tts_apkg)
             basic_model = next(m for m in data["models"].values() if m["type"] == 0)
+            self.assertEqual(basic_model["name"], "PDF to Anki Cards Basic (TTS en_US)")
             self.assertIn("{{tts en_US:Front}}", basic_model["tmpls"][0]["qfmt"])
             self.assertNotIn("{{tts", data["notes"][0][4])
+
+            # Ensure TTS and non-TTS models have distinct IDs and names
+            plain_apkg = t / "plain.apkg"
+            run_py("build_apkg.py", "--cards", src, "--out", plain_apkg)
+            plain_data = read_apkg(plain_apkg)
+            plain_model = next(m for m in plain_data["models"].values() if m["type"] == 0)
+            self.assertNotEqual(basic_model["id"], plain_model["id"])
+            self.assertNotEqual(basic_model["name"], plain_model["name"])
 
             # reuse from reference .apkg
             ref = t / "ref.apkg"
@@ -471,6 +480,142 @@ class PdfToAnkiTests(unittest.TestCase):
             no_force = subprocess.run(["node", str(cli), "install", "--dir", str(skills_dir)], capture_output=True, text=True)
             self.assertNotEqual(no_force.returncode, 0)
             subprocess.run(["node", str(cli), "install", "--dir", str(skills_dir), "--force"], check=True, capture_output=True)
+
+    def test_strip_html_img_and_media_rename_and_source_merge(self):
+        self.assertEqual(strip_html('foo<img src="a.png">bar'), "foo a.png bar")
+        self.assertEqual(strip_html('foo<img src="a.png" />bar'), "foo a.png bar")
+        self.assertEqual(strip_html('foo<img alt="x">bar'), "foobar")
+
+        import build_apkg as ba
+
+        self.assertEqual(
+            ba.rename_refs(['<img src="a&amp;b.png">'], "a&b.png", "a_b.png"),
+            ['<img src="a_b.png">'],
+        )
+        merged = ba.card_source({"source": "Ch1", "source_page": 5, "source_section": "Intro"}, False)
+        self.assertIn("Ch1", merged)
+        self.assertIn("page 5", merged)
+        self.assertIn("Intro", merged)
+
+    def test_vocab_metadata_preservation_and_empty_back_warning(self):
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            cards = [
+                {
+                    "type": "vocab",
+                    "word": "ephemeral",
+                    "phonetic": "/ɪˈfɛmərəl/",
+                    "definition": "lasting for a very short time",
+                    "example": "ephemeral blossoms",
+                    "word_form": "ephemerally (adv.)",
+                    "translation": "短暂的",
+                    "level": "GRE",
+                    "source_page": 3,
+                },
+                {"type": "qa", "front": "No back question"},
+            ]
+            (t / "v.json").write_text(json.dumps(cards, ensure_ascii=False), encoding="utf-8")
+            out = t / "v.apkg"
+            res = run_py("build_apkg.py", "--cards", t / "v.json", "--out", out)
+            self.assertIn("back field 'Back' is empty", res.stderr)
+            data = read_apkg(out)
+            fields = data["notes"][0][4].split(FIELD_SEP)
+            extra = fields[4]
+            self.assertIn("Phonetic: /ɪˈfɛmərəl/", extra)
+            self.assertIn("Example: ephemeral blossoms", extra)
+            self.assertIn("Forms: ephemerally (adv.)", extra)
+            self.assertIn("Translation: 短暂的", extra)
+            self.assertIn("Level: GRE", extra)
+            run_py("validate_apkg.py", out)
+
+    def test_vocab_delimited_line_filtering(self):
+        import extract_pdf_content as epc
+
+        lines = [
+            "Note: This is a sentence explaining something.",
+            "https://example.com/page",
+            "12:30 Lunch break",
+            "1. First item: explanation",
+            "a:b",
+            "ubiquitous — present everywhere",
+            "ephemeral: lasting a short time",
+            "dog\t狗",
+        ]
+        got = epc.extract_vocab_from_delimited_lines(lines)
+        self.assertEqual(
+            got,
+            [
+                {"word": "ubiquitous", "definition": "present everywhere"},
+                {"word": "ephemeral", "definition": "lasting a short time"},
+                {"word": "dog", "definition": "狗"},
+            ],
+        )
+
+    def test_reuse_audio_path_traversal_sanitized(self):
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            ref = t / "trav.apkg"
+            db_path = t / "collection.anki21"
+            con = sqlite3.connect(db_path)
+            con.executescript(
+                """
+                CREATE TABLE col (id integer PRIMARY KEY, crt integer NOT NULL, mod integer NOT NULL, scm integer NOT NULL,
+                  ver integer NOT NULL, dty integer NOT NULL, usn integer NOT NULL, ls integer NOT NULL, conf text NOT NULL,
+                  models text NOT NULL, decks text NOT NULL, dconf text NOT NULL, tags text NOT NULL);
+                CREATE TABLE notes (id integer PRIMARY KEY, guid text NOT NULL, mid integer NOT NULL, mod integer NOT NULL,
+                  usn integer NOT NULL, tags text NOT NULL, flds text NOT NULL, sfld integer NOT NULL, csum integer NOT NULL,
+                  flags integer NOT NULL, data text NOT NULL);
+                CREATE TABLE cards (id integer PRIMARY KEY, nid integer NOT NULL, did integer NOT NULL, ord integer NOT NULL,
+                  mod integer NOT NULL, usn integer NOT NULL, type integer NOT NULL, queue integer NOT NULL, due integer NOT NULL,
+                  ivl integer NOT NULL, factor integer NOT NULL, reps integer NOT NULL, lapses integer NOT NULL, left integer NOT NULL,
+                  odue integer NOT NULL, odid integer NOT NULL, flags integer NOT NULL, data text NOT NULL);
+                """
+            )
+            mid = 111
+            model = {"id": mid, "name": "Basic", "type": 0, "flds": [{"name": "Front"}, {"name": "Back"}], "tmpls": [{"name": "C1", "ord": 0, "qfmt": "{{Front}}", "afmt": "{{Back}}"}]}
+            con.execute("insert into col values (1,0,0,0,11,0,-1,0,'{}',?,'{}','{}','{}')", (json.dumps({str(mid): model}),))
+            con.execute("insert into notes values (1,'g1',?,0,-1,'','hello\x1f[sound:../../evil.wav]','hello',0,0,'')", (mid,))
+            con.commit()
+            con.close()
+            with zipfile.ZipFile(ref, "w") as zf:
+                zf.writestr("meta", bytes.fromhex("0802"))
+                zf.write(db_path, "collection.anki21")
+                zf.writestr("media", json.dumps({"0": "../../evil.wav"}))
+                zf.writestr("0", b"RIFFFAKE")
+
+            audio_dir = t / "audio"
+            src = t / "c.json"
+            src.write_text(json.dumps([{"word": "hello", "definition": "hi"}]), encoding="utf-8")
+            out = t / "out.json"
+            run_py("generate_audio.py", "--cards", src, "--backend", "reuse", "--reference", ref, "--audio-dir", audio_dir, "--out", out)
+            reused = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(reused[0]["audio"], "[sound:evil.wav]")
+            self.assertTrue((audio_dir / "evil.wav").exists())
+            self.assertFalse((t.parent / "evil.wav").exists())
+
+    def test_legacy_stub_and_validate_unused_media_warning(self):
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            apkg = t / "deck.apkg"
+            run_py("build_apkg.py", "--cards", ROOT / "examples" / "cards.sample.json", "--out", apkg)
+            with zipfile.ZipFile(apkg) as zf:
+                info_21 = zf.getinfo("collection.anki21")
+                info_2 = zf.getinfo("collection.anki2")
+                self.assertGreater(info_21.file_size, 0)
+                self.assertGreater(info_2.file_size, 0)
+                self.assertLess(info_2.file_size, info_21.file_size)
+
+            bloated = t / "bloated.apkg"
+            with zipfile.ZipFile(apkg) as src, zipfile.ZipFile(bloated, "w") as dst:
+                for name in src.namelist():
+                    data = json.dumps({"0": "orphan.mp3"}).encode() if name == "media" else src.read(name)
+                    dst.writestr(name, data)
+                dst.writestr("0", b"UNUSED")
+            v = run_py("validate_apkg.py", bloated, "--json")
+            report = json.loads(v.stdout)
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["unused_media_files"], ["orphan.mp3"])
+            self.assertTrue(any("unused media" in w for w in report["warnings"]))
 
 
 if __name__ == "__main__":

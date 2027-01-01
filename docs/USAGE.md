@@ -75,7 +75,7 @@ Useful flags:
 - `--reference reference.apkg`: reuse note models, templates, CSS, `_`-prefixed/CSS-referenced media, and `meta`. (Anki 2.1.50+ `collection.anki21b` exports are rejected; re-export with "Support older Anki versions" checked.)
 - `--model-name "Model Name"`: default note type when using a reference deck.
 - `--tag TAG`: add a tag to every note (repeatable).
-- `--tts-lang en_US`: inject Anki-native `{{tts en_US:...}}` into built-in templates.
+- `--tts-lang en_US`: inject Anki-native `{{tts en_US:...}}` into a distinct built-in TTS note type (so normal and TTS decks don't collide).
 - `--allow-missing-media`: warn instead of failing on unresolved media refs.
 - `--workdir DIR`: keep intermediate build files (safe to reuse across runs).
 
@@ -85,7 +85,7 @@ Useful flags:
 python3 scripts/validate_apkg.py generated.apkg
 ```
 
-Checks zip CRC, `meta` bytes, media key existence, field media references, model/field count consistency, card note/deck references, and non-cloze card ordinals. Warns on empty first fields, duplicate GUIDs, and notes with 0 cards.
+Checks zip CRC, `meta` bytes, media key existence, field media references, model/field count consistency, card note/deck references, and non-cloze card ordinals. Warns on unused media files, missing `collection.anki2` stub, incomplete `dconf`, `csum` mismatches, empty first fields, duplicate GUIDs, and notes with 0 cards.
 
 ## Card JSON Fields
 

@@ -18,6 +18,7 @@ from _common import (  # noqa: E402
     open_apkg_collection,
     read_cards_raw,
     read_media_map,
+    safe_media_name,
     strip_html,
 )
 
@@ -113,7 +114,10 @@ def backend_reuse(cards, reference, out_dir):
             zip_key = name_to_key.get(sound_name)
             if not zip_key or zip_key not in members:
                 continue
-            dest = out_dir / sound_name
+            safe_out_name = safe_media_name(sound_name)
+            dest = (out_dir / safe_out_name).resolve()
+            if out_dir.resolve() not in dest.parents:
+                continue
             dest.write_bytes(zf.read(zip_key))
             attach_audio(card, dest)
             matched += 1

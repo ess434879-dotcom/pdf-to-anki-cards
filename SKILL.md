@@ -67,7 +67,7 @@ Input may be a JSON array of cards or `{"cards": [...], "anki_tts": {"lang": "en
 | `image` | `<img src="file.png">` |
 | `media` | List of `{"path": "...", "name": "...", "kind": "audio"|"image"}` items |
 
-Reference models also accept exact field names (case-insensitive) directly in the card object (e.g. `Phonetic`, `ExampleSentence`, `Add Reverse`).
+Reference models also accept exact field names (case-insensitive) directly in the card object (e.g. `Phonetic`, `ExampleSentence`, `Add Reverse`). On models without dedicated vocab fields, `phonetic`, `word_form`, `example`, `translation`, and `level` are preserved automatically in `Extra` (or `NoteField`/`Back`).
 
 ## Card Design Rules
 
@@ -87,7 +87,7 @@ Do not hard-code macOS audio. Choose an audio backend explicitly:
 
 - `none`: no audio.
 - `reuse`: copy matching `[sound:...]` audio from a reference `.apkg` (`--reference`).
-- `anki-tts`: writes top-level `anki_tts` config so `build_apkg.py` injects `{{tts <lang>:...}}` into built-in card templates (not note fields).
+- `anki-tts`: writes top-level `anki_tts` config so `build_apkg.py` injects `{{tts <lang>:...}}` into a distinct built-in TTS note type (`PDF to Anki Cards Basic (TTS <lang>)` / `Cloze (TTS <lang>)`), keeping non-TTS decks unaffected.
 - `macos-say`: macOS `say` (auto-converts `.aiff` to `.mp3` when `ffmpeg` is available).
 - `windows-sapi`: Windows PowerShell `System.Speech` (auto-converts `.wav` to `.mp3` when `ffmpeg` is available).
 - `linux-tts`: `espeak-ng`, `espeak`, or `piper` with an `.onnx` `--voice` model (auto-converts to `.mp3` when `ffmpeg` is available).
@@ -124,7 +124,7 @@ Critical invariants:
   Build a validated Anki package with Basic and native Cloze support.
 
 - `scripts/validate_apkg.py deck.apkg [--json]`
-  Validate zip CRC, `meta`, media mappings/refs, model/field counts, deck refs, card ordinals, and warn on empty first fields / duplicate GUIDs / 0-card notes.
+  Validate zip CRC, `meta`, media mappings/refs, model/field counts, deck refs, card ordinals, and warn on unused media, missing `collection.anki2` stub, incomplete `dconf`, `csum` mismatches, empty first fields, duplicate GUIDs, or 0-card notes.
 
 ## Output Expectations
 

@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
     FIELD_SEP,
+    checksum,
     media_refs,
     open_apkg_collection,
     read_media_map,
@@ -41,13 +42,21 @@ def validate(apkg):
                 report["ok"] = False
                 report["errors"].append(f"{len(missing_media_files)} media keys missing from zip")
 
-            with open_apkg_collection(zf) as (con, _member):
+            with open_apkg_collection(zf) as (con, member):
                 cur = con.cursor()
+                if member == "collection.anki21" and "collection.anki2" not in names and report["meta_hex"] == "0802":
+                    report["warnings"].append("collection.anki2 compatibility stub is missing")
                 models = json.loads(cur.execute("select models from col").fetchone()[0])
                 decks = json.loads(cur.execute("select decks from col").fetchone()[0])
+                dconf = json.loads(cur.execute("select dconf from col").fetchone()[0])
                 report["deck_count"] = len(decks)
 
-                notes = cur.execute("select id, guid, mid, flds from notes").fetchall()
+                if "1" in dconf:
+                    missing_dconf = [k for k in ("new", "rev", "lapse") if k not in dconf["1"]]
+                    if missing_dconf:
+                        report["warnings"].append(f"default deck config missing keys: {', '.join(missing_dconf)}")
+
+                notes = cur.execute("select id, guid, mid, flds, csum from notes").fetchall()
                 cards = cur.execute("select id, nid, did, ord from cards").fetchall()
                 report["notes"] = len(notes)
                 report["cards"] = len(cards)
@@ -61,8 +70,9 @@ def validate(apkg):
                 field_mismatches = 0
                 missing_models = set()
                 empty_first_fields = 0
+                csum_mismatches = 0
 
-                for nid, guid, mid, flds in notes:
+                for nid, guid, mid, flds, csum in notes:
                     note_ids.add(nid)
                     guid_counts[guid] += 1
                     model = models.get(str(mid))
@@ -72,8 +82,11 @@ def validate(apkg):
                     elif len(parts) != len(model.get("flds", [])):
                         field_mismatches += 1
                     first = parts[0] if parts else ""
-                    if not strip_html(first) and not media_refs(first):
+                    stripped_first = strip_html(first)
+                    if not stripped_first and not media_refs(first):
                         empty_first_fields += 1
+                    elif csum != checksum(stripped_first):
+                        csum_mismatches += 1
                     for ref in media_refs(flds):
                         referenced.add(ref)
                         if ref not in media_values:
@@ -89,7 +102,7 @@ def validate(apkg):
                 orphan_cards = 0
                 missing_decks = set()
                 bad_ords = 0
-                note_mid = {nid: mid for nid, _, mid, _ in notes}
+                note_mid = {nid: mid for nid, _, mid, _, _ in notes}
                 for _, nid, did, ord_ in cards:
                     card_counts_by_nid[nid] += 1
                     if nid not in note_ids:
@@ -118,8 +131,23 @@ def validate(apkg):
                     report["ok"] = False
                     report["errors"].append(f"{len(set(missing_refs))} field media refs missing from media map")
 
+                template_text = "\n".join(
+                    [m.get("css", "") for m in models.values()]
+                    + [t.get("qfmt", "") + "\n" + t.get("afmt", "") for m in models.values() for t in m.get("tmpls", [])]
+                )
+                unused_media = sorted(
+                    name
+                    for name in media_values - referenced
+                    if not name.startswith("_") and not name.lower().endswith((".svg", ".css")) and name not in template_text
+                )
+                report["unused_media_files"] = unused_media
+                if unused_media:
+                    report["warnings"].append(f"{len(unused_media)} unused media file(s): {', '.join(unused_media[:10])}")
+
                 if empty_first_fields:
                     report["warnings"].append(f"{empty_first_fields} note(s) have an empty first field")
+                if csum_mismatches:
+                    report["warnings"].append(f"{csum_mismatches} note(s) have csum mismatch against first field")
                 dup_guids = [g for g, count in guid_counts.items() if count > 1]
                 if dup_guids:
                     report["warnings"].append(f"{len(dup_guids)} duplicate note guid(s)")
